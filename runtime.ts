@@ -10,10 +10,13 @@ import type { Status } from "./format.ts";
 
 type Context = Plugin.Context;
 type Account = { key: string; fingerprint: string; connection: ConnectionInfo };
-type Snapshot = { updatedAt: number; models: RemoteModel[]; fingerprint: string };
+type Snapshot = { updatedAt: number; models: RemoteModel[]; fingerprint: string; skipped: string[] };
 type Options = { refreshIntervalMs: number; autoRefresh: boolean; aliases: Record<string, string> };
 type ProviderEditor = Parameters<Parameters<Context["provider"]["transform"]>[0]>[0];
 type ProviderInfo = Parameters<ProviderEditor["add"]>[0]["info"];
+
+/** One day without a successful catalog update is reported to the user; the default refresh runs every 6 hours. */
+export const STALE_AFTER_MS = 24 * 60 * 60 * 1000;
 
 export function readOptions(input: Record<string, unknown>): Options {
   const refreshIntervalMs = input.refreshIntervalMs ?? 21_600_000;
@@ -82,6 +85,12 @@ export function createUpdater(
     metadataModels: Object.keys(metadata).length,
     ...(lastError ? { error: lastError } : {}),
     ...(warning ? { warning } : {}),
+    skipped: [...new Set([...snapshots.values()].flatMap((snapshot) => snapshot.skipped))],
+    stale: PROVIDERS.some((pid) => {
+      if (!connections.has(pid)) return false;
+      const snapshot = snapshots.get(pid);
+      return snapshot ? Date.now() - snapshot.updatedAt > STALE_AFTER_MS : errors.has(pid);
+    }),
     providers: Object.fromEntries(PROVIDERS.map((pid) => {
       const snapshot = snapshots.get(pid);
       const inventory = snapshot?.models.filter((model) => model.output_modalities.includes("text")
@@ -137,8 +146,9 @@ export function createUpdater(
       const saved = await ctx.storage.get(cacheKey(pid, current.fingerprint));
       if (record(saved) && Number.isSafeInteger(saved.updatedAt) && Array.isArray(saved.models)) {
         try {
+          const skipped = Array.isArray(saved.skipped) ? saved.skipped.filter((id): id is string => typeof id === "string") : [];
           const models = parseCatalog({ object: "list", data: saved.models });
-          snapshots.set(pid, { models, updatedAt: Number(saved.updatedAt), fingerprint: current.fingerprint });
+          snapshots.set(pid, { models, updatedAt: Number(saved.updatedAt), fingerprint: current.fingerprint, skipped });
           cached.add(pid);
         } catch { /* Ignore an invalid cache and keep the configured provider inventory. */ }
       }
@@ -153,7 +163,7 @@ export function createUpdater(
     await syncAccounts();
     controller.signal.throwIfAborted();
     // Fetch a shared credential only once, even when both providers use it.
-    const downloads = new Map<string, Promise<RemoteModel[]>>();
+    const downloads = new Map<string, Promise<{ models: RemoteModel[]; skipped: string[] }>>();
     const selectel = PROVIDERS.map(async (pid) => {
       const selected = connections.get(pid);
       if (!selected) return;
@@ -163,18 +173,18 @@ export function createUpdater(
         downloads.set(selected.fingerprint, download);
       }
       try {
-        const models = await download;
+        const { models, skipped } = await download;
         controller.signal.throwIfAborted();
         const current = await account(pid);
         if (!sameAccount(current, selected)) return;
         if (!models.some((model) => model.output_modalities.includes("text") && model.id.startsWith("anthropic/") === (pid === "selectel-anthropic"))) {
           throw new Error(`Selectel returned no text models for ${pid}; the previous inventory was kept.`);
         }
-        const snapshot = { models, fingerprint: selected.fingerprint, updatedAt: Date.now() };
+        const snapshot = { models, skipped, fingerprint: selected.fingerprint, updatedAt: Date.now() };
         snapshots.set(pid, snapshot);
         cached.delete(pid);
         errors.delete(pid);
-        await ctx.storage.set(cacheKey(pid, selected.fingerprint), JSON.parse(JSON.stringify({ models, updatedAt: snapshot.updatedAt })));
+        await ctx.storage.set(cacheKey(pid, selected.fingerprint), JSON.parse(JSON.stringify({ models, skipped, updatedAt: snapshot.updatedAt })));
       } catch (error) {
         controller.signal.throwIfAborted();
         errors.set(pid, safeError(error));

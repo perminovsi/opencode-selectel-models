@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test, mock } from "node:test";
 import type { Plugin } from "@opencode/plugin";
 import { buildInventory, type MetadataIndex, type RemoteModel } from "./catalog.ts";
 import { createUpdater, readOptions } from "./runtime.ts";
@@ -58,7 +58,7 @@ test("failed refresh retains the last successful prices and reasoning; restarts 
   const fake = context();
   let fail = false;
   const sources = {
-    selectel: async () => { if (fail) throw new Error("HTTP 503 sk-secret-must-not-leak"); return [fixture("openai/new")]; },
+    selectel: async () => { if (fail) throw new Error("HTTP 503 sk-secret-must-not-leak"); return { models: [fixture("openai/new")], skipped: [] }; },
     metadata: async () => { if (fail) throw new Error("metadata offline"); return { models: { "openai/new": { reasoning: { supported: true, effort: ["high"] } } } as MetadataIndex }; },
   };
   const updater = createUpdater(fake.ctx, readOptions(fake.ctx.options), sources);
@@ -83,7 +83,7 @@ test("failed refresh retains the last successful prices and reasoning; restarts 
 
 test("a changed credential cannot receive an inventory fetched for the previous account", async () => {
   const fake = context();
-  let resolveDownload!: (models: RemoteModel[]) => void;
+  let resolveDownload!: (result: { models: RemoteModel[]; skipped: string[] }) => void;
   let announce!: () => void;
   const started = new Promise<void>((resolve) => { announce = resolve; });
   const updater = createUpdater(fake.ctx, readOptions(fake.ctx.options), {
@@ -95,7 +95,7 @@ test("a changed credential cannot receive an inventory fetched for the previous 
   assert.equal(updater.refresh(), pending);
   await started;
   fake.switchAccount();
-  resolveDownload([fixture("openai/account-a-only")]);
+  resolveDownload({ models: [fixture("openai/account-a-only")], skipped: [] });
   await pending;
   assert.deepEqual([...fake.models().keys()], ["openai/example"]);
   assert.equal([...fake.storage.keys()].some((key) => key.startsWith("v1/catalog/")), false);
@@ -105,7 +105,7 @@ test("a changed credential cannot receive an inventory fetched for the previous 
 test("a declared provider without a host source record still receives the inventory", async () => {
   const fake = context({ hostRecord: false });
   const updater = createUpdater(fake.ctx, readOptions(fake.ctx.options), {
-    selectel: async () => [fixture("openai/from-declared")],
+    selectel: async () => ({ models: [fixture("openai/from-declared")], skipped: [] }),
     metadata: async () => ({ models: {} }),
   });
   await updater.start();
@@ -118,7 +118,7 @@ test("a declared provider without a host source record still receives the invent
 test("the plugin registers one Selectel key integration for /connect", async () => {
   const fake = context();
   const updater = createUpdater(fake.ctx, readOptions(fake.ctx.options), {
-    selectel: async () => [fixture()],
+    selectel: async () => ({ models: [fixture()], skipped: [] }),
     metadata: async () => ({ models: {} }),
   });
   await updater.start();
@@ -126,10 +126,48 @@ test("the plugin registers one Selectel key integration for /connect", async () 
   await updater.stop();
 });
 
+test("skipped Selectel entries are reported in the status", async () => {
+  const fake = context();
+  const updater = createUpdater(fake.ctx, readOptions(fake.ctx.options), {
+    selectel: async () => ({ models: [fixture()], skipped: ["selectel/broken-model"] }),
+    metadata: async () => ({ models: {} }),
+  });
+  await updater.start();
+  const status = await updater.refresh();
+  assert.deepEqual(status.skipped, ["selectel/broken-model"]);
+  await updater.stop();
+});
+
+test("status turns stale when no successful catalog update happened for two days", async () => {
+  const fake = context();
+  let fail = false;
+  const sources = {
+    selectel: async () => {
+      if (fail) throw new Error("HTTP 503");
+      return { models: [fixture("openai/example"), fixture("anthropic/claude-example")], skipped: [] };
+    },
+    metadata: async () => ({ models: {} }),
+  };
+  const updater = createUpdater(fake.ctx, readOptions(fake.ctx.options), sources);
+  await updater.start();
+  assert.equal((await updater.refresh()).stale, false);
+  const realNow = Date.now();
+  const clock = mock.method(Date, "now", () => realNow + 25 * 60 * 60 * 1000);
+  try {
+    fail = true;
+    const status = await updater.refresh();
+    assert.equal(status.stale, true);
+    assert.match(status.providers.selectel.error!, /HTTP 503/);
+  } finally {
+    clock.mock.restore();
+  }
+  await updater.stop();
+});
+
 test("providers missing from opencode.json are registered by the plugin", async () => {
   const fake = context({ hostRecord: false, declared: false });
   const updater = createUpdater(fake.ctx, readOptions(fake.ctx.options), {
-    selectel: async () => [fixture("openai/from-builtin"), fixture("anthropic/claude-builtin")],
+    selectel: async () => ({ models: [fixture("openai/from-builtin"), fixture("anthropic/claude-builtin")], skipped: [] }),
     metadata: async () => ({ models: {} }),
   });
   await updater.start();

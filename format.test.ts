@@ -19,3 +19,23 @@ test("status shows times in the system's local zone as DD.MM.YYYY HH:MM:SS", () 
   assert.match(local, /^\d{2}\.\d{2}\.\d{4}, \d{2}:\d{2}:\d{2} /);
   assert.ok(!text.includes(iso));
 });
+
+test("status lists skipped Selectel entries so the user knows which model is missing", () => {
+  const text = formatStatus({
+    refreshing: false,
+    metadataModels: 10,
+    skipped: ["selectel/deepseek-v4.1-flash-1017"],
+    providers: { selectel: { models: 405, cached: false, missingMetadata: [] } },
+  });
+  assert.match(text, /Пропущены записи с неполными данными Selectel: selectel\/deepseek-v4\.1-flash-1017\./);
+});
+
+test("status warns when the catalog is stale", () => {
+  const text = formatStatus({
+    refreshing: false,
+    metadataModels: 10,
+    stale: true,
+    providers: { selectel: { models: 405, cached: true, missingMetadata: [] } },
+  });
+  assert.match(text, /Каталог давно не обновлялся/);
+});

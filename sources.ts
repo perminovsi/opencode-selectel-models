@@ -32,7 +32,7 @@ async function json(response: Response): Promise<unknown> {
   catch { throw new Error("Selectel returned malformed JSON."); }
 }
 
-export async function fetchSelectel(key: string, signal: AbortSignal): Promise<RemoteModel[]> {
+export async function fetchSelectel(key: string, signal: AbortSignal): Promise<{ models: RemoteModel[]; skipped: string[] }> {
   const response = await fetch(SELECTEL_URL, {
     headers: { Authorization: `Bearer ${key}`, Accept: "application/json" },
     signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
@@ -42,7 +42,9 @@ export async function fetchSelectel(key: string, signal: AbortSignal): Promise<R
     await response.body?.cancel();
     throw new Error(`Selectel catalog request failed (HTTP ${response.status}).`);
   }
-  return parseCatalog(await json(response));
+  const skipped: string[] = [];
+  const models = parseCatalog(await json(response), skipped);
+  return { models, skipped };
 }
 
 /** Read only TOML metadata from the archive; never extract files or execute repository code. */

@@ -5,6 +5,8 @@ export type Status = {
   metadataModels: number;
   error?: string;
   warning?: string;
+  skipped?: string[];
+  stale?: boolean;
   providers: Record<string, { models: number; updatedAt?: string; cached: boolean; missingMetadata: string[]; error?: string }>;
 };
 
@@ -16,6 +18,8 @@ export function formatStatus(status: Status): string {
   }
   if (status.metadataUpdatedAt) lines.push(`Метаданные models.dev проверены ${formatTime(status.metadataUpdatedAt)}.`);
   if (status.refreshing) lines.push("Обновление выполняется.");
+  if (status.stale) lines.push("Каталог давно не обновлялся. Новые модели и цены могут быть неактуальны.");
+  if (status.skipped?.length) lines.push(`Пропущены записи с неполными данными Selectel: ${status.skipped.join(", ")}. Остальные модели обновлены.`);
   if (status.warning) lines.push(`Предупреждение: ${status.warning}`);
   if (status.error) lines.push(`Ошибка: ${status.error}`);
   return lines.join("\n");

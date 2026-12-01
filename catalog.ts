@@ -64,7 +64,7 @@ export function perMillion(value: unknown): number {
   return price;
 }
 
-export function parseCatalog(payload: unknown): RemoteModel[] {
+export function parseCatalog(payload: unknown, skipped: string[] = []): RemoteModel[] {
   if (!record(payload) || payload.object !== "list" || !Array.isArray(payload.data) || !payload.data.length) {
     throw new Error("Selectel returned an empty or invalid model catalog; the previous inventory was kept.");
   }
@@ -83,6 +83,7 @@ export function parseCatalog(payload: unknown): RemoteModel[] {
       || !(value.context_window === null || Number.isSafeInteger(value.context_window) && Number(value.context_window) > 0)
       || !(value.max_output === null || Number.isSafeInteger(value.max_output) && Number(value.max_output) > 0)
       || value.output_modalities.includes("text") && (value.context_window === null || value.max_output === null)) {
+      skipped.push(record(value) && typeof value.id === "string" ? value.id : "(без ID)");
       return [];
     }
     if (ids.has(value.id)) throw new Error("Selectel returned duplicate model IDs.");

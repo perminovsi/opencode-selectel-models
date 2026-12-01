@@ -2,6 +2,8 @@ import type { Plugin } from "@opencode/plugin/tui";
 import { SelectelModels } from "./rpc.ts";
 import { formatStatus, type Status } from "./format.ts";
 
+const STALE_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
+
 export function setupUI(ctx: Pick<Plugin.Context, "client" | "location" | "data" | "ui" | "keymap">) {
   const controller = new AbortController();
   let busy = false;
@@ -22,6 +24,23 @@ export function setupUI(ctx: Pick<Plugin.Context, "client" | "location" | "data"
       });
     } finally { busy = false; }
   };
+  const checkStale = async () => {
+    try {
+      const rpc = ctx.client.rpc(SelectelModels);
+      const options = { location: ctx.location ?? ctx.data.location.default(), signal: controller.signal };
+      const result = await rpc.status({}, options) as Status;
+      if (controller.signal.aborted || !result.stale) return;
+      ctx.ui.toast.show({
+        title: "Selectel models",
+        message: "Каталог моделей Selectel давно не обновлялся. Откройте /selectel-models-status, чтобы увидеть причину.",
+        variant: "warning",
+        duration: 15_000,
+      });
+    } catch { /* The status command reports connection problems; the stale check stays silent. */ }
+  };
+  const timer = setInterval(() => void checkStale(), STALE_CHECK_INTERVAL_MS);
+  void checkStale();
+
   ctx.keymap.layer(() => ({
     mode: "global",
     commands: [
@@ -29,5 +48,8 @@ export function setupUI(ctx: Pick<Plugin.Context, "client" | "location" | "data"
       { id: "selectel-models.status", title: "Состояние каталога Selectel", group: "Selectel", palette: true, slash: { name: "selectel-models-status" }, run: () => run(false) },
     ],
   }));
-  return () => controller.abort();
+  return () => {
+    clearInterval(timer);
+    controller.abort();
+  };
 }
