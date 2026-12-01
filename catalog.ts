@@ -72,7 +72,8 @@ export function parseCatalog(payload: unknown): RemoteModel[] {
     throw new Error("Selectel returned an incomplete catalog; the previous inventory was kept.");
   }
   const ids = new Set<string>();
-  return payload.data.map((value: unknown) => {
+  return payload.data.flatMap((value: unknown) => {
+    // An incomplete entry is skipped so that one model cannot block the whole inventory.
     if (!record(value) || typeof value.id !== "string" || !value.id || /[#\s]/.test(value.id)
       || typeof value.display_name !== "string" || !value.display_name
       || !strings(value.aliases) || !strings(value.input_modalities) || !strings(value.output_modalities)
@@ -82,7 +83,7 @@ export function parseCatalog(payload: unknown): RemoteModel[] {
       || !(value.context_window === null || Number.isSafeInteger(value.context_window) && Number(value.context_window) > 0)
       || !(value.max_output === null || Number.isSafeInteger(value.max_output) && Number(value.max_output) > 0)
       || value.output_modalities.includes("text") && (value.context_window === null || value.max_output === null)) {
-      throw new Error("Selectel returned an invalid model entry; the previous inventory was kept.");
+      return [];
     }
     if (ids.has(value.id)) throw new Error("Selectel returned duplicate model IDs.");
     ids.add(value.id);
@@ -92,7 +93,7 @@ export function parseCatalog(payload: unknown): RemoteModel[] {
       if (key in value.pricing) perMillion(value.pricing[key]);
     }
     // Retain only public catalog fields. The cache never contains credentials or request headers.
-    return {
+    return [{
       id: value.id, aliases: value.aliases, display_name: value.display_name,
       created: Number(value.created),
       context_window: value.context_window === null ? null : Number(value.context_window),
@@ -100,7 +101,7 @@ export function parseCatalog(payload: unknown): RemoteModel[] {
       input_modalities: value.input_modalities, output_modalities: value.output_modalities,
       capabilities: { reasoning: value.capabilities.reasoning, tool_calling: value.capabilities.tool_calling },
       pricing: Object.fromEntries(Object.entries(value.pricing).filter(([, price]) => typeof price === "string" || typeof price === "number")) as RemoteModel["pricing"],
-    };
+    }];
   });
 }
 

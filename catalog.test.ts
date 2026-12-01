@@ -23,14 +23,20 @@ test("token prices retain API precision when converted to a million tokens", () 
   }
 });
 
-test("empty, duplicate, partial and invalid catalogs cannot replace the inventory", () => {
+test("empty, duplicate and partial catalogs cannot replace the inventory", () => {
   assert.throws(() => parseCatalog({ object: "list", data: [] }));
   assert.throws(() => parseCatalog({ object: "list", data: [remote(), remote()] }));
   assert.throws(() => parseCatalog({ object: "list", data: [remote()], has_more: true }));
   assert.throws(() => parseCatalog({ object: "list", data: [{ ...remote(), pricing: { prompt: "bad" } }] }));
   assert.equal(parseCatalog({ object: "list", data: [remote()] }).length, 1);
   assert.equal(parseCatalog({ object: "list", data: [{ ...remote(), output_modalities: ["image"], context_window: null, max_output: null }] }).length, 1);
-  assert.throws(() => parseCatalog({ object: "list", data: [{ ...remote(), context_window: null }] }));
+});
+
+test("incomplete model entries are skipped while the rest of the catalog is kept", () => {
+  const broken = { ...remote("selectel/no-max-output"), max_output: null };
+  const result = parseCatalog({ object: "list", data: [remote("openai/a"), broken, { ...remote("openai/b"), context_window: null }, remote("openai/c")] });
+  assert.deepEqual(result.map((model) => model.id), ["openai/a", "openai/c"]);
+  assert.deepEqual(parseCatalog({ object: "list", data: [broken] }), []);
 });
 
 test("catalog mapping splits Anthropic, omits nontext models, preserves custom variants and settings", () => {
